@@ -1216,29 +1216,50 @@ function parseWalletReceipt(text) {
   else if (nText.includes('amex') || nText.includes('american express')) result.pay = 'amex';
   else if (nText.includes('conta corrente')) result.pay = 'cc';
 
-  // 4. Merchant name — the line right after the big amount, before the date.
-  // Heuristic: find the amount line index, the merchant is usually the next
-  // non-empty line that isn't the date/state/card/total.
-  const ignore = /^(estado|total|aprovado|r\$|the one|personnalit|app\.|entrar em contato|comunicar|para obter|o app)/i;
+  // 4. Merchant name — anchored to the position right after the big amount line.
+  // The wallet layout is: [status bar junk] → "R$ VALOR" → "Merchant, Cidade, UF" → "DD/MM/AAAA, HH:MM"
+  // So the merchant is the first meaningful line AFTER the amount line and BEFORE the date line.
+  const isJunk = (l) => {
+    const n = normalize(l);
+    if (l.length < 3) return true;
+    if (/^\d{1,2}:\d{2}/.test(l)) return true;            // status bar clock "08:07"
+    if (/^R\$/.test(l)) return true;                       // amount lines
+    if (/^\d{2}\/\d{2}\/\d{4}/.test(l)) return true;       // date line
+    if (/^[\d\sIl|S TD·.,:%]+$/i.test(l)) return true;     // status-bar garbage "1 ll S TD"
+    if (/^(estado|total|aprovado|recusado|personnalit|the one|app\.|entrar em contato|comunicar|para obter|o app|carteira)/i.test(n)) return true;
+    // must contain at least 2 letters to be a real name
+    if ((l.match(/[a-zA-ZÀ-ÿ]/g) || []).length < 2) return true;
+    return false;
+  };
+
+  // Find the index of the big amount line, then take the first non-junk line after it
+  let amountIdx = lines.findIndex(l => /^R\$\s*\d/.test(l));
   let merchant = null;
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    // skip the amount line itself
-    if (/^R\$\s*\d/.test(l)) continue;
-    if (/^\d{2}\/\d{2}\/\d{4}/.test(l)) continue;
-    if (ignore.test(l)) continue;
-    if (l.length < 2) continue;
-    // first plausible line is likely the merchant
-    merchant = l;
-    break;
+  const startFrom = amountIdx >= 0 ? amountIdx + 1 : 0;
+  for (let i = startFrom; i < lines.length; i++) {
+    if (!isJunk(lines[i])) { merchant = lines[i]; break; }
   }
+  // Fallback: if nothing found after the amount, scan from top
+  if (!merchant) {
+    for (let i = 0; i < lines.length; i++) {
+      if (!isJunk(lines[i])) { merchant = lines[i]; break; }
+    }
+  }
+
   if (merchant) {
-    // Clean trailing junk
     merchant = merchant.replace(/\s{2,}/g,' ').trim();
-    result.desc = merchant.charAt(0).toUpperCase() + merchant.slice(1);
-    // try to guess category from the merchant name using the same keyword map
-    const guess = parseQuickText(merchant);
-    if (guess && guess.category) { result.category = guess.category; result.sub = guess.sub; }
+    // Strip location suffix: "Feel King Moema, São Paulo, SP" → "Feel King Moema"
+    // Remove trailing ", Cidade, UF" or ", UF" patterns
+    merchant = merchant.replace(/,\s*[^,]+,\s*[A-Z]{2}\s*$/,'');  // ", Cidade, SP"
+    merchant = merchant.replace(/,\s*[A-Z]{2}\s*$/,'');            // ", SP"
+    merchant = merchant.replace(/,\s*S[aã]o Paulo.*$/i,'');        // ", São Paulo..."
+    merchant = merchant.trim().replace(/[,\s]+$/,'');
+    if (merchant.length >= 2) {
+      result.desc = merchant.charAt(0).toUpperCase() + merchant.slice(1);
+      // guess category from the merchant name using the keyword map
+      const guess = parseQuickText(merchant);
+      if (guess && guess.category) { result.category = guess.category; result.sub = guess.sub; }
+    }
   }
 
   return result;

@@ -621,7 +621,7 @@ const KEYWORD_MAP = [
   // CorpoMente
   { kw: ['farmacia','farmácia','raia','drogaria','drogasil','remedio','remédio','medicamento'], cat: 'corpomento', sub: 'Saúde' },
   { kw: ['medico','médico','consulta','dentista','terapia','psicologo','psicólogo','psicanalise','psicanálise','exame','laboratorio','laboratório','clinica','clínica','hospital'], cat: 'corpomento', sub: 'Saúde' },
-  { kw: ['academia','gym','personal','pilates','crossfit','barbearia','cabeleireiro','salao','salão','estetica','estética','manicure','spa','massagem'], cat: 'corpomento', sub: 'Estética e Academia' },
+  { kw: ['academia','gym','personal','pilates','crossfit','barbearia','barber','barbershop','barber shop','feel king','cabeleireiro','salao','salão','estetica','estética','manicure','pedicure','spa','massagem','depilacao','depilação','sobrancelha'], cat: 'corpomento', sub: 'Estética e Academia' },
   { kw: ['curso','livro','livraria','aula','faculdade','escola','udemy','alura'], cat: 'corpomento', sub: 'Estudos' },
   // Lazer
   { kw: ['spotify','netflix','disney','hbo','max','prime','youtube','streaming','deezer','apple tv','globoplay','paramount'], cat: 'lazer', sub: 'Streaming' },
@@ -650,6 +650,31 @@ function normalize(s) {
   return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 }
 
+// Match a keyword against normalized text.
+// Short keywords (<= 4 chars) must match as a whole word to avoid false
+// positives like "bar" inside "barbearia" or "rest" inside "restauração".
+function keywordMatches(nText, keyword) {
+  const k = normalize(keyword);
+  if (!k) return false;
+  if (k.length <= 4 || /\d/.test(k)) {
+    // whole-word match (word boundaries around the keyword)
+    const re = new RegExp('(^|[^a-z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '([^a-z0-9]|$)');
+    return re.test(nText);
+  }
+  return nText.includes(k);
+}
+
+// Find the first matching category rule for a description
+function guessCategory(desc) {
+  const nDesc = normalize(desc);
+  for (const rule of KEYWORD_MAP) {
+    if (rule.kw.some(k => keywordMatches(nDesc, k))) {
+      return { category: rule.cat, sub: rule.sub };
+    }
+  }
+  return { category: null, sub: null };
+}
+
 // Parse a free-text quick entry like "45 uber" or "128,50 mercado extra"
 // Returns { amount, desc, category, sub } — any field may be null if not found.
 function parseQuickText(text) {
@@ -674,13 +699,8 @@ function parseQuickText(text) {
   desc = desc.replace(/^r\$?\s*/i,'').replace(/\s{2,}/g,' ').trim();
 
   // Guess category/sub from keywords in the description
-  const nDesc = normalize(desc);
-  let category = null, sub = null;
-  for (const rule of KEYWORD_MAP) {
-    if (rule.kw.some(k => nDesc.includes(normalize(k)))) {
-      category = rule.cat; sub = rule.sub; break;
-    }
-  }
+  const g = guessCategory(desc);
+  let category = g.category, sub = g.sub;
 
   // Capitalize desc nicely
   if (desc) desc = desc.charAt(0).toUpperCase() + desc.slice(1);

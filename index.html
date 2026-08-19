@@ -235,6 +235,8 @@
     border: 1.5px solid var(--border2); border-radius: 12px; padding: 12px;
     color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit;
   }
+  .scan-row { display: flex; gap: 8px; }
+  .scan-row .scan-btn { flex: 1; }
   .scan-btn:active { opacity: 0.8; }
   .scan-btn:disabled { opacity: 0.5; cursor: default; }
   .scan-status { font-size: 12px; color: var(--itau); margin-top: 8px; text-align: center; min-height: 0; }
@@ -450,9 +452,14 @@
       </div>
       <div class="quick-add-hint">Digite valor + descrição, ou leia um comprovante da carteira.</div>
       <input type="file" id="inputReceipt" accept="image/*" style="display:none;" onchange="scanReceipt(event)">
-      <button class="scan-btn" id="scanBtn" onclick="document.getElementById('inputReceipt').click()">
-        📷 Ler comprovante da carteira
-      </button>
+      <div class="scan-row">
+        <button class="scan-btn" id="scanBtn" onclick="document.getElementById('inputReceipt').click()">
+          📷 Da galeria
+        </button>
+        <button class="scan-btn" id="pasteBtn" onclick="pasteReceipt()">
+          📋 Colar imagem
+        </button>
+      </div>
       <div class="scan-status" id="scanStatus"></div>
     </div>
 
@@ -1161,20 +1168,52 @@ async function scanReceipt(event) {
   const file = event.target.files && event.target.files[0];
   event.target.value = ''; // allow re-selecting the same file later
   if (!file) return;
+  await processReceiptImage(file);
+}
 
-  const btn = document.getElementById('scanBtn');
+async function pasteReceipt() {
   const status = document.getElementById('scanStatus');
-  btn.disabled = true;
+  // Clipboard image reading requires the async Clipboard API
+  if (!navigator.clipboard || !navigator.clipboard.read) {
+    status.textContent = '⚠️ Seu navegador não permite colar imagem. Use "Da galeria".';
+    return;
+  }
+  try {
+    status.textContent = '📋 Lendo área de transferência...';
+    const items = await navigator.clipboard.read();
+    let blob = null;
+    for (const item of items) {
+      const imgType = item.types.find(t => t.startsWith('image/'));
+      if (imgType) { blob = await item.getType(imgType); break; }
+    }
+    if (!blob) {
+      status.textContent = '⚠️ Nenhuma imagem copiada. Copie o print primeiro.';
+      return;
+    }
+    await processReceiptImage(blob);
+  } catch (err) {
+    // Permission denied or nothing to read
+    status.textContent = '⚠️ Não consegui acessar a imagem copiada. Autorize o acesso ou use "Da galeria".';
+  }
+}
+
+// Shared OCR + form-fill for both gallery and paste
+async function processReceiptImage(imageSource) {
+  const scanBtn = document.getElementById('scanBtn');
+  const pasteBtn = document.getElementById('pasteBtn');
+  const status = document.getElementById('scanStatus');
+  scanBtn.disabled = true;
+  pasteBtn.disabled = true;
 
   if (typeof Tesseract === 'undefined') {
     status.textContent = '⚠️ Leitor de imagem indisponível (sem conexão?).';
-    btn.disabled = false;
+    scanBtn.disabled = false; pasteBtn.disabled = false;
     return;
   }
 
   try {
     status.textContent = '📷 Lendo comprovante...';
-    const { data } = await Tesseract.recognize(file, 'por', {
+    const { data } = await Tesseract.recognize(imageSource, 'por', {
       logger: m => {
         if (m.status === 'recognizing text' && m.progress != null) {
           status.textContent = `📷 Lendo... ${Math.round(m.progress*100)}%`;
@@ -1204,7 +1243,8 @@ async function scanReceipt(event) {
   } catch (err) {
     status.textContent = '⚠️ Erro ao ler a imagem. Tente outra foto ou preencha manualmente.';
   }
-  btn.disabled = false;
+  scanBtn.disabled = false;
+  pasteBtn.disabled = false;
 }
 
 // Extract fields from the iPhone wallet receipt text.
@@ -1746,6 +1786,21 @@ if (isSyncEnabled()) {
 
 // Handle Android back button
 window.addEventListener('popstate', () => { closeSheet(); closeSettings(); });
+
+// Global paste: if the expense sheet is open (new entry) and an image is pasted,
+// run OCR on it. This complements the "Colar imagem" button.
+window.addEventListener('paste', (e) => {
+  const sheetOpen = document.getElementById('sheet').classList.contains('active');
+  const isNew = !editingId;
+  if (!sheetOpen || !isNew) return;
+  const items = (e.clipboardData && e.clipboardData.items) ? e.clipboardData.items : [];
+  for (const item of items) {
+    if (item.type && item.type.startsWith('image/')) {
+      const blob = item.getAsFile();
+      if (blob) { e.preventDefault(); processReceiptImage(blob); break; }
+    }
+  }
+});
 </script>
 </body>
 </html>

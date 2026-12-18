@@ -549,10 +549,17 @@
         <span class="shared-toggle-icon">👥</span>
         <div>
           <div class="shared-toggle-title">Gasto compartilhado</div>
-          <div class="shared-toggle-desc">Aparece marcado na exportação</div>
+          <div class="shared-toggle-desc">Vai para a planilha de divisão com o Fantini</div>
         </div>
       </div>
       <div class="switch" id="sharedSwitch"><div class="switch-knob"></div></div>
+    </div>
+
+    <!-- Natureza (só quando compartilhado) -->
+    <div class="opt-detail" id="shareNatureGroup" style="display:none;">
+      <label class="form-label">Natureza (na planilha de divisão)</label>
+      <div class="sub-picker" id="shareNaturePicker"></div>
+      <div class="quick-add-hint" id="shareNatureHint">Fixo = recorrente mensal · Pontual = avulso.</div>
     </div>
 
     <button class="btn-submit" id="btnSubmit" onclick="submitExpense()">Registrar →</button>
@@ -614,6 +621,41 @@ const PAYMENTS = [
   { id: 'vr',     emoji: '🍴', name: 'Vale Refeição' },
   { id: 'va',     emoji: '🛒', name: 'Vale Alimentação' },
 ];
+
+// De/para: categoria+subcategoria do app → categoria da planilha de divisão (GastosCasamores Auto).
+// Chave: "<catId>|<subcategoria>". Fallback por categoria quando a subcategoria não está mapeada.
+const SHARED_CAT_MAP = {
+  // Alimentação
+  'alimentacao|Restaurante': '🍔 Restaurante',
+  'alimentacao|Mercado':     '🍎 Mercado',
+  'alimentacao|Delivery':    '🍔 Restaurante',
+  // Transporte
+  'transporte|Uber':  '🚗 Carro',
+  'transporte|Carro': '🚗 Carro',
+  // Lazer
+  'lazer|Streaming': '🏠 Casa',
+  'lazer|Viagem':    '✈️ Viagem',
+  'lazer|Passeios':  '🍹 Eventos',
+  // Shopping
+  'shopping|Pessoal':   '💰 Diversos',
+  'shopping|Casa':      '🏠 Casa',
+  'shopping|Presentes': '💰 Diversos',
+};
+// Fallback por categoria (quando a chave cat|sub não existe acima)
+const SHARED_CAT_FALLBACK = {
+  'alimentacao': '🍔 Restaurante',
+  'transporte':  '🚗 Carro',
+  'lazer':       '🍹 Eventos',
+  'shopping':    '💰 Diversos',
+  'corpomento':  '🏥 Saúde',
+  'casa':        '🏠 Casa',
+  'outros':      '💰 Diversos',
+  'taxas':       '💰 Diversos',
+};
+function toSharedCategory(catId, sub) {
+  const key = catId + '|' + (sub || '');
+  return SHARED_CAT_MAP[key] || SHARED_CAT_FALLBACK[catId] || '💰 Diversos';
+}
 
 // Keyword → {category, sub} map for the quick-text parser.
 // Order matters: more specific terms first. All lowercase, accent-insensitive.
@@ -723,6 +765,7 @@ let selectedCat = null;
 let selectedSub = null;
 let selectedPay = null;
 let isShared = false;
+let shareNature = null; // 'Fixo' | 'Pontual' | 'Parcelado' — natureza na planilha de divisão
 let isInstallment = false;
 let isRecurring = false;
 let editingId = null;
@@ -1093,12 +1136,14 @@ function openSheet(id) {
     selectedSub = editing.sub || null;
     selectedPay = editing.pay || null;
     isShared = !!editing.shared;
+    shareNature = editing.shareNature || null;
     renderCatPicker();
     renderSubPicker();
     renderPayPicker();
     document.getElementById('sharedToggle').classList.toggle('active', isShared);
     document.getElementById('sharedSwitch').classList.toggle('on', isShared);
     document.getElementById('quickAddGroup').style.display = 'none';
+    updateShareNatureUI();
   } else {
     const today = new Date();
     const yyyy = today.getFullYear();
@@ -1114,12 +1159,14 @@ function openSheet(id) {
     selectedSub = null;
     selectedPay = null;
     isShared = false;
+    shareNature = null;
     renderCatPicker();
     renderPayPicker();
     populateRecSelects();
     document.getElementById('subGroup').style.display = 'none';
     document.getElementById('sharedToggle').classList.remove('active');
     document.getElementById('sharedSwitch').classList.remove('on');
+    document.getElementById('shareNatureGroup').style.display = 'none';
   }
 
   document.getElementById('sheet').classList.add('active');
@@ -1370,6 +1417,42 @@ function toggleShared() {
   isShared = !isShared;
   document.getElementById('sharedToggle').classList.toggle('active', isShared);
   document.getElementById('sharedSwitch').classList.toggle('on', isShared);
+  updateShareNatureUI();
+}
+// Mostra a escolha de natureza quando compartilhado; se parcelado, fixa "Parcelado".
+function updateShareNatureUI() {
+  const group = document.getElementById('shareNatureGroup');
+  if (!isShared) {
+    group.style.display = 'none';
+    shareNature = null;
+    return;
+  }
+  group.style.display = 'block';
+  if (isInstallment) {
+    // Parcelado manda na natureza — não precisa escolher
+    shareNature = 'Parcelado';
+  } else if (shareNature === 'Parcelado' || !shareNature) {
+    shareNature = null; // obriga a escolher Fixo/Pontual
+  }
+  renderShareNaturePicker();
+}
+function renderShareNaturePicker() {
+  const picker = document.getElementById('shareNaturePicker');
+  const hint = document.getElementById('shareNatureHint');
+  if (isInstallment) {
+    picker.innerHTML = '<div class="sub-chip selected">Parcelado</div>';
+    hint.textContent = 'Como está marcado como parcelado, a natureza é "Parcelado" automaticamente.';
+    return;
+  }
+  hint.textContent = 'Fixo = recorrente mensal · Pontual = avulso.';
+  const opts = ['Fixo', 'Pontual'];
+  picker.innerHTML = opts.map(n =>
+    `<div class="sub-chip ${shareNature===n?'selected':''}" onclick="selectShareNature('${n}')">${n}</div>`
+  ).join('');
+}
+function selectShareNature(n) {
+  shareNature = n;
+  renderShareNaturePicker();
 }
 
 // ----- Installment (parcelado) -----
@@ -1384,6 +1467,8 @@ function toggleInstallment() {
   document.getElementById('instDetail').style.display = isInstallment ? 'block' : 'none';
   if (isInstallment) setTimeout(() => document.getElementById('inputParcelas').focus(), 100);
   else { document.getElementById('inputParcelas').value = ''; document.getElementById('parcelaPreview').textContent = ''; }
+  // Se compartilhado, reflete a mudança na natureza (parcelado fixa "Parcelado")
+  if (isShared) updateShareNatureUI();
 }
 function updateParcelaPreview() {
   const preview = document.getElementById('parcelaPreview');
@@ -1458,6 +1543,14 @@ function submitExpense() {
   if (!selectedSub) { showToast('Selecione uma subcategoria', true); return; }
   if (!selectedPay) { showToast('Selecione o recurso utilizado', true); return; }
   if (!date) { showToast('Informe a data', true); return; }
+  // Se compartilhado e NÃO parcelado, exige escolher Fixo/Pontual
+  if (isShared && !isInstallment && !shareNature) {
+    showToast('Escolha a natureza (Fixo/Pontual) do gasto compartilhado', true); return;
+  }
+
+  // Campos que vão para a planilha de divisão (só quando compartilhado)
+  const sharedCategory = isShared ? toSharedCategory(selectedCat, selectedSub) : null;
+  const sharedNature = isShared ? (isInstallment ? 'Parcelado' : shareNature) : null;
 
   if (editingId) {
     // Update existing
@@ -1471,6 +1564,8 @@ function submitExpense() {
         sub: selectedSub,
         pay: selectedPay,
         shared: isShared,
+        shareNature: sharedNature,
+        sharedCategory: sharedCategory,
         date,
         updatedAt: Date.now()
       };
@@ -1520,6 +1615,8 @@ function submitExpense() {
         sub: selectedSub,
         pay: selectedPay,
         shared: isShared,
+        shareNature: isShared ? 'Parcelado' : null,
+        sharedCategory: sharedCategory,
         date: addMonths(date, i),
         installmentId: groupId,
         installmentIndex: i + 1,
@@ -1552,6 +1649,8 @@ function submitExpense() {
         sub: selectedSub,
         pay: selectedPay,
         shared: isShared,
+        shareNature: sharedNature,
+        sharedCategory: sharedCategory,
         date: addMonths(date, i),
         recurringId: groupId,
         deleted: false,
@@ -1578,6 +1677,8 @@ function submitExpense() {
     sub: selectedSub,
     pay: selectedPay,
     shared: isShared,
+    shareNature: sharedNature,
+    sharedCategory: sharedCategory,
     date,
     deleted: false,
     createdAt: now,
@@ -1699,16 +1800,18 @@ function nextMonth() {
 function exportCSV() {
   const monthExp = getMonthExpenses();
   if (monthExp.length === 0) { showToast('Nenhum gasto para exportar', true); return; }
-  const lines = ['Data,Descrição,Categoria,Subcategoria,Recurso,Tipo,Compartilhado,Valor'];
+  const lines = ['Data,Descrição,Categoria,Subcategoria,Recurso,Tipo,Compartilhado,Cat. Divisão,Natureza Divisão,Valor'];
   monthExp.sort((a,b)=>a.date.localeCompare(b.date)).forEach(e => {
     const cat = getCat(e.category);
     const sub = e.sub || '';
     const pay = e.pay ? getPay(e.pay).name : '';
     const shared = e.shared ? 'Compartilhado' : '';
+    const divCat = e.shared ? (e.sharedCategory || '') : '';
+    const divNat = e.shared ? (e.shareNature || '') : '';
     let tipo = 'Avulso';
     if (e.installmentTotal) tipo = `Parcela ${e.installmentIndex} de ${e.installmentTotal}`;
     else if (e.recurringId) tipo = 'Recorrente';
-    lines.push(`${e.date},"${e.desc.replace(/"/g,'""')}",${cat.name},"${sub}","${pay}","${tipo}",${shared},${e.amount.toFixed(2)}`);
+    lines.push(`${e.date},"${e.desc.replace(/"/g,'""')}",${cat.name},"${sub}","${pay}","${tipo}",${shared},"${divCat}","${divNat}",${e.amount.toFixed(2)}`);
   });
   const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);

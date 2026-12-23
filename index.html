@@ -356,6 +356,11 @@
   .nav-tab { flex: 1; padding: 9px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 8px; cursor: pointer; transition: all 0.15s; }
   .nav-tab.active { background: var(--surface3); color: var(--text); }
 
+  /* Shared-only filter */
+  .shared-filter { display: flex; gap: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px; margin: -6px 0 16px; }
+  .shared-filter-btn { flex: 1; padding: 9px 6px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); border-radius: 8px; cursor: pointer; transition: all 0.15s; }
+  .shared-filter-btn.active { background: rgba(91,138,240,0.18); color: var(--text); }
+
   /* Filter bar (categories) */
   .filter-bar {
     display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 14px;
@@ -771,6 +776,7 @@ let isRecurring = false;
 let editingId = null;
 let viewMode = 'dashboard'; // 'dashboard' | 'transactions'
 let filterCategory = 'all'; // category id filter for transactions view
+let sharedOnly = false; // when true, only shared expenses (shared === true) are shown
 let currentMonth = new Date().getMonth();
 let currentYear = new Date().getFullYear();
 
@@ -906,7 +912,8 @@ function getMonthLabel() {
 function render() {
   document.getElementById('headerMonth').textContent = getMonthLabel();
   const content = document.getElementById('mainContent');
-  const monthExp = getMonthExpenses();
+  const allMonthExp = getMonthExpenses();
+  const monthExp = sharedOnly ? allMonthExp.filter(e => e.shared === true) : allMonthExp;
   const total = monthExp.reduce((s, e) => s + e.amount, 0);
   const pct = Math.min(100, (total / META_TOTAL) * 100);
   const color = pct < 70 ? 'var(--green)' : pct < 90 ? 'var(--yellow)' : pct < 100 ? 'var(--orange)' : 'var(--red)';
@@ -934,13 +941,21 @@ function render() {
     </div>
   `;
 
+  // Shared-only filter (applies to dashboard totals and to the list)
+  const sharedFilterHTML = `
+    <div class="shared-filter">
+      <div class="shared-filter-btn ${!sharedOnly?'active':''}" onclick="setSharedOnly(false)">Todos</div>
+      <div class="shared-filter-btn ${sharedOnly?'active':''}" onclick="setSharedOnly(true)">👥 Somente compartilhados</div>
+    </div>
+  `;
+
   let bodyHTML = '';
 
   if (viewMode === 'dashboard') {
     // Total card
     bodyHTML += `
       <div class="total-card">
-        <div class="total-label">Gasto em ${getMonthLabel()}</div>
+        <div class="total-label">${sharedOnly ? 'Compartilhados em ' : 'Gasto em '}${getMonthLabel()}</div>
         <div class="total-value" style="color:${color}">${fmt(total)}</div>
         <div class="total-meta">
           <div class="meta-chip">
@@ -1006,7 +1021,7 @@ function render() {
       bodyHTML += `
         <div class="empty">
           <div class="empty-icon">📊</div>
-          <div class="empty-text">Nenhum gasto em ${getMonthLabel()}.<br>Toque em <strong>"+ Registrar gasto"</strong> para começar.</div>
+          <div class="empty-text">${sharedOnly ? 'Nenhum gasto compartilhado em ' + getMonthLabel() + '.' : 'Nenhum gasto em ' + getMonthLabel() + '.<br>Toque em <strong>"+ Registrar gasto"</strong> para começar.'}</div>
         </div>`;
     }
 
@@ -1024,21 +1039,24 @@ function render() {
       ? monthExp
       : monthExp.filter(e => e.category === filterCategory);
 
-    // Filtered total summary
-    if (filterCategory !== 'all') {
-      const fcat = getCat(filterCategory);
+    // Filtered total summary (category and/or shared-only)
+    if (filterCategory !== 'all' || sharedOnly) {
+      const fcat = filterCategory !== 'all' ? getCat(filterCategory) : null;
       const ftotal = filtered.reduce((s,e) => s + e.amount, 0);
-      const fpct = Math.min(100, (ftotal / fcat.meta) * 100);
-      const fcolor = fpct < 70 ? 'var(--green)' : fpct < 90 ? 'var(--yellow)' : fpct < 100 ? 'var(--orange)' : 'var(--red)';
+      const fpct = fcat ? Math.min(100, (ftotal / fcat.meta) * 100) : 0;
+      const fcolor = !fcat ? 'var(--blue)' : fpct < 70 ? 'var(--green)' : fpct < 90 ? 'var(--yellow)' : fpct < 100 ? 'var(--orange)' : 'var(--red)';
+      const ftitle = fcat
+        ? `${fcat.emoji} ${fcat.name}${sharedOnly ? ' · compartilhados' : ''}`
+        : '👥 Somente compartilhados';
       bodyHTML += `
         <div class="filter-summary">
           <div>
-            <div class="filter-summary-cat">${fcat.emoji} ${fcat.name}</div>
+            <div class="filter-summary-cat">${ftitle}</div>
             <div class="filter-summary-count">${filtered.length} lançamento${filtered.length!==1?'s':''}</div>
           </div>
           <div style="text-align:right;">
             <div class="filter-summary-total" style="color:${fcolor}">${fmt(ftotal)}</div>
-            <div class="filter-summary-meta">meta: ${fmtShort(fcat.meta)}</div>
+            ${fcat ? `<div class="filter-summary-meta">meta: ${fmtShort(fcat.meta)}</div>` : ''}
           </div>
         </div>`;
     }
@@ -1047,7 +1065,7 @@ function render() {
       bodyHTML += `
         <div class="empty">
           <div class="empty-icon">🧾</div>
-          <div class="empty-text">${filterCategory==='all' ? 'Nenhum lançamento em ' + getMonthLabel() + '.' : 'Nenhum lançamento nesta categoria em ' + getMonthLabel() + '.'}</div>
+          <div class="empty-text">${sharedOnly && filterCategory==='all' ? 'Nenhum lançamento compartilhado em ' + getMonthLabel() + '.' : filterCategory==='all' ? 'Nenhum lançamento em ' + getMonthLabel() + '.' : 'Nenhum lançamento nesta categoria em ' + getMonthLabel() + '.'}</div>
         </div>`;
     } else {
       // Group by day
@@ -1088,7 +1106,7 @@ function render() {
     }
   }
 
-  content.innerHTML = navHTML + tabsHTML + bodyHTML;
+  content.innerHTML = navHTML + tabsHTML + sharedFilterHTML + bodyHTML;
 }
 
 function fmtDate(dateStr) {
@@ -1772,6 +1790,10 @@ function filterCat(catId) {
 }
 function setFilter(catId) {
   filterCategory = catId;
+  render();
+}
+function setSharedOnly(value) {
+  sharedOnly = !!value;
   render();
 }
 
